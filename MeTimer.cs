@@ -5,14 +5,15 @@ using System.Drawing;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("咩计时")]
 [assembly: System.Reflection.AssemblyProduct("咩计时")]
 [assembly: System.Reflection.AssemblyDescription("导播演讲计时工具")]
 [assembly: System.Reflection.AssemblyCompany("郑羊羊")]
-[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.0.0")]
 
 namespace MeTimer
 {
@@ -581,6 +582,7 @@ namespace MeTimer
     {
         private readonly Timer _uiTimer;
         private readonly Timer _copyFeedbackTimer;
+        private readonly Timer _plainTextFeedbackTimer;
         private readonly Timer _cellCopyHintTimer;
         private readonly Timer _fullscreenWatchTimer;
         private readonly Stopwatch _stopwatch;
@@ -600,7 +602,9 @@ namespace MeTimer
         private NumericUpDown _secondsInput;
         private CheckBox _showHoursCheck;
         private CheckBox _showOvertimeCheck;
+        private CheckBox _autoHideOvertimeCheck;
         private CheckBox _fullscreenAutoCheck;
+        private CheckBox _autoToggleDisplayCheck;
         private TrackBar _opacitySlider;
         private Label _opacityValueLabel;
         private Button _startButton;
@@ -608,6 +612,7 @@ namespace MeTimer
         private Button _toggleDisplayButton;
         private Button _moveDisplayButton;
         private Button _copyRecordsButton;
+        private Button _toPlainTextButton;
         private Label _displayStateLabel;
         private RecordGrid _recordsGrid;
         private Label _recordCountLabel;
@@ -631,6 +636,7 @@ namespace MeTimer
         private bool _fullscreenAutoEnabled;
         private bool _lastFullscreenState;
         private bool _autoStartSuppressed;
+        private bool _overtimeAutoHideDone;
         private double _displayOpacity;
 
         private const int DefaultDisplayOpacityPercent = 100;
@@ -646,6 +652,9 @@ namespace MeTimer
             _copyFeedbackTimer = new Timer();
             _copyFeedbackTimer.Interval = 1600;
             _copyFeedbackTimer.Tick += CopyFeedbackTimer_Tick;
+            _plainTextFeedbackTimer = new Timer();
+            _plainTextFeedbackTimer.Interval = 1600;
+            _plainTextFeedbackTimer.Tick += PlainTextFeedbackTimer_Tick;
             _cellCopyHintTimer = new Timer();
             _cellCopyHintTimer.Interval = 1600;
             _cellCopyHintTimer.Tick += CellCopyHintTimer_Tick;
@@ -821,20 +830,17 @@ namespace MeTimer
 
         private Control BuildSessionInfo()
         {
-            TableLayoutPanel row = new TableLayoutPanel();
-            row.Dock = DockStyle.Top;
-            row.AutoSize = true;
-            row.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            row.ColumnCount = 5;
-            row.RowCount = 1;
-            row.BackColor = UiTheme.PageBack;
-            row.Margin = Dpi.Pad(2, 0, 0, 2);
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            row.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            TableLayoutPanel column = new TableLayoutPanel();
+            column.Dock = DockStyle.Top;
+            column.AutoSize = true;
+            column.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            column.ColumnCount = 1;
+            column.RowCount = 2;
+            column.BackColor = UiTheme.PageBack;
+            column.Margin = Dpi.Pad(2, 0, 0, 2);
+            column.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            column.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            column.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
             _sessionInfoLabel = new Label();
             _sessionInfoLabel.AutoSize = false;
@@ -847,14 +853,31 @@ namespace MeTimer
             _sessionInfoLabel.Margin = new Padding(0);
             _sessionInfoLabel.Text = "等待开始";
 
+            _autoToggleDisplayCheck = new CheckBox();
+            _autoToggleDisplayCheck.AutoSize = true;
+            _autoToggleDisplayCheck.Text = "开始停止自动显示隐藏";
+            _autoToggleDisplayCheck.Checked = false;
+            _autoToggleDisplayCheck.Font = UiTheme.SmallFont;
+            _autoToggleDisplayCheck.ForeColor = UiTheme.Muted;
+            _autoToggleDisplayCheck.Margin = Dpi.Pad(0, 2, 0, 0);
+            _autoToggleDisplayCheck.AccessibleDescription = "勾选后，点「开始计时」会自动显示计时窗，点「停止」会自动隐藏计时窗。";
+
+            _autoHideOvertimeCheck = new CheckBox();
+            _autoHideOvertimeCheck.AutoSize = true;
+            _autoHideOvertimeCheck.Text = "超时自动隐藏";
+            _autoHideOvertimeCheck.Checked = false;
+            _autoHideOvertimeCheck.Font = UiTheme.SmallFont;
+            _autoHideOvertimeCheck.ForeColor = UiTheme.Muted;
+            _autoHideOvertimeCheck.Margin = Dpi.Pad(10, 2, 0, 0);
+            _autoHideOvertimeCheck.AccessibleDescription = "勾选后，超时的那一刻自动隐藏计时窗（窗口 2）；之后仍可手动再次显示。";
+
             _showOvertimeCheck = new CheckBox();
             _showOvertimeCheck.AutoSize = true;
             _showOvertimeCheck.Text = "对外展示超时";
             _showOvertimeCheck.Checked = true;
             _showOvertimeCheck.Font = UiTheme.SmallFont;
             _showOvertimeCheck.ForeColor = UiTheme.Muted;
-            _showOvertimeCheck.Anchor = AnchorStyles.Right;
-            _showOvertimeCheck.Margin = Dpi.Pad(8, 0, 8, 0);
+            _showOvertimeCheck.Margin = Dpi.Pad(10, 2, 0, 0);
             _showOvertimeCheck.AccessibleDescription = "勾选后，超时后计时窗（窗口 2）与主窗一样背景变红，并继续顺计时而不是停在 00:00。";
 
             _showHoursCheck = new CheckBox();
@@ -863,8 +886,7 @@ namespace MeTimer
             _showHoursCheck.Checked = false;
             _showHoursCheck.Font = UiTheme.SmallFont;
             _showHoursCheck.ForeColor = UiTheme.Muted;
-            _showHoursCheck.Anchor = AnchorStyles.Right;
-            _showHoursCheck.Margin = Dpi.Pad(8, 0, 2, 0);
+            _showHoursCheck.Margin = Dpi.Pad(10, 2, 0, 0);
             _showHoursCheck.AccessibleDescription = "勾选后计时时间始终显示小时；默认在不足 1 小时时显示分:秒。";
 
             _fullscreenAutoCheck = new CheckBox();
@@ -873,30 +895,60 @@ namespace MeTimer
             _fullscreenAutoCheck.Checked = false;
             _fullscreenAutoCheck.Font = UiTheme.SmallFont;
             _fullscreenAutoCheck.ForeColor = UiTheme.Muted;
-            _fullscreenAutoCheck.Anchor = AnchorStyles.Right;
-            _fullscreenAutoCheck.Margin = Dpi.Pad(8, 0, 8, 0);
+            _fullscreenAutoCheck.Margin = Dpi.Pad(10, 2, 0, 0);
             _fullscreenAutoCheck.AccessibleDescription = "勾选后，有应用进入全屏（如 PPT 放映、浏览器全屏）时自动开始计时，退出全屏时自动停止并重置。";
 
-            row.Controls.Add(_sessionInfoLabel, 0, 0);
-            row.Controls.Add(BuildOpacityControl(), 1, 0);
-            row.Controls.Add(_showOvertimeCheck, 2, 0);
-            row.Controls.Add(_fullscreenAutoCheck, 3, 0);
-            row.Controls.Add(_showHoursCheck, 4, 0);
-            return row;
+            // 第一行：左侧会话信息，右侧透明度调节
+            TableLayoutPanel headerRow = new TableLayoutPanel();
+            headerRow.Dock = DockStyle.Top;
+            headerRow.AutoSize = true;
+            headerRow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            headerRow.ColumnCount = 2;
+            headerRow.RowCount = 1;
+            headerRow.BackColor = UiTheme.PageBack;
+            headerRow.Margin = new Padding(0);
+            headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            headerRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+
+            FlowLayoutPanel opacityRow = new FlowLayoutPanel();
+            opacityRow.AutoSize = true;
+            opacityRow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            opacityRow.WrapContents = false;
+            opacityRow.FlowDirection = FlowDirection.LeftToRight;
+            opacityRow.Anchor = AnchorStyles.Right;
+            opacityRow.BackColor = UiTheme.PageBack;
+            opacityRow.Margin = new Padding(0);
+            opacityRow.Padding = new Padding(0);
+
+            BuildOpacityControl(opacityRow);
+
+            headerRow.Controls.Add(_sessionInfoLabel, 0, 0);
+            headerRow.Controls.Add(opacityRow, 1, 0);
+
+            // 第二行：勾选项
+            FlowLayoutPanel optionsRow = new FlowLayoutPanel();
+            optionsRow.Dock = DockStyle.Top;
+            optionsRow.AutoSize = true;
+            optionsRow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            optionsRow.WrapContents = false;
+            optionsRow.FlowDirection = FlowDirection.LeftToRight;
+            optionsRow.BackColor = UiTheme.PageBack;
+            optionsRow.Margin = new Padding(0);
+            optionsRow.Padding = new Padding(0);
+
+            optionsRow.Controls.Add(_autoToggleDisplayCheck);
+            optionsRow.Controls.Add(_autoHideOvertimeCheck);
+            optionsRow.Controls.Add(_showOvertimeCheck);
+            optionsRow.Controls.Add(_fullscreenAutoCheck);
+            optionsRow.Controls.Add(_showHoursCheck);
+
+            column.Controls.Add(headerRow, 0, 0);
+            column.Controls.Add(optionsRow, 0, 1);
+            return column;
         }
 
-        private Control BuildOpacityControl()
+        private void BuildOpacityControl(FlowLayoutPanel flow)
         {
-            FlowLayoutPanel flow = new FlowLayoutPanel();
-            flow.AutoSize = true;
-            flow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            flow.WrapContents = false;
-            flow.FlowDirection = FlowDirection.LeftToRight;
-            flow.BackColor = UiTheme.PageBack;
-            flow.Anchor = AnchorStyles.Right;
-            flow.Margin = Dpi.Pad(8, 0, 0, 0);
-            flow.Padding = new Padding(0);
-
             Label caption = new Label();
             caption.AutoSize = false;
             caption.Text = "计时窗透明度";
@@ -934,7 +986,6 @@ namespace MeTimer
             flow.Controls.Add(caption);
             flow.Controls.Add(_opacitySlider);
             flow.Controls.Add(_opacityValueLabel);
-            return flow;
         }
 
         private Control BuildSettingsCard()
@@ -1097,18 +1148,36 @@ namespace MeTimer
             _copyRecordsButton.Text = "复制记录到剪贴板";
             _copyRecordsButton.Size = new Size(Dpi.S(142), Dpi.S(30));
             _copyRecordsButton.Font = UiTheme.BodyFont;
-            _copyRecordsButton.Margin = Dpi.Pad(8, 0, 0, 0);
-            _copyRecordsButton.Anchor = AnchorStyles.Right;
+            _copyRecordsButton.Margin = Dpi.Pad(6, 0, 0, 0);
+
+            _toPlainTextButton = new Button();
+            _toPlainTextButton.Text = "转纯文本";
+            _toPlainTextButton.Size = new Size(Dpi.S(90), Dpi.S(30));
+            _toPlainTextButton.Font = UiTheme.BodyFont;
+            _toPlainTextButton.Margin = Dpi.Pad(8, 0, 0, 0);
 
             StyleSecondaryButton(_toggleDisplayButton);
             StyleSecondaryButton(_moveDisplayButton);
             StyleSecondaryButton(_copyRecordsButton);
+            StyleSecondaryButton(_toPlainTextButton);
+
+            FlowLayoutPanel right = new FlowLayoutPanel();
+            right.AutoSize = true;
+            right.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            right.WrapContents = false;
+            right.FlowDirection = FlowDirection.LeftToRight;
+            right.BackColor = UiTheme.PageBack;
+            right.Margin = new Padding(0);
+            right.Padding = new Padding(0);
+            right.Anchor = AnchorStyles.Right;
+            right.Controls.Add(_toPlainTextButton);
+            right.Controls.Add(_copyRecordsButton);
 
             left.Controls.Add(_toggleDisplayButton);
             left.Controls.Add(_moveDisplayButton);
             left.Controls.Add(_displayStateLabel);
             row.Controls.Add(left, 0, 0);
-            row.Controls.Add(_copyRecordsButton, 1, 0);
+            row.Controls.Add(right, 1, 0);
             return row;
         }
 
@@ -1324,6 +1393,7 @@ namespace MeTimer
             _moveDisplayButton.Click += MoveDisplayButton_Click;
             _copyRecordsButton.Click += CopyRecordsButton_Click;
             _copyRecordsButton.MouseDown += CopyRecordsButton_MouseDown;
+            _toPlainTextButton.Click += ToPlainTextButton_Click;
 
             _recordsGrid.CellContentClick += RecordsGrid_CellContentClick;
             _recordsGrid.CellEndEdit += RecordsGrid_CellEndEdit;
@@ -1615,6 +1685,137 @@ namespace MeTimer
             }
         }
 
+        // 把剪贴板里的富文本（Word、PPT 等带来的 RTF/HTML/图片格式）转成纯文本再放回去
+        private void ToPlainTextButton_Click(object sender, EventArgs e)
+        {
+            string text;
+            if (!TryGetClipboardText(out text) || string.IsNullOrEmpty(text))
+            {
+                MessageBox.Show(
+                    this,
+                    "剪贴板里没有可转换的文字。\r\n（图片等非文本内容无法转换）",
+                    "转纯文本",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return;
+            }
+
+            if (!TryCopyText(text))
+            {
+                MessageBox.Show(
+                    this,
+                    "无法写入剪贴板，请稍后再试。",
+                    "转纯文本",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            _plainTextFeedbackTimer.Stop();
+            _toPlainTextButton.Text = "已转为纯文本";
+            _plainTextFeedbackTimer.Start();
+        }
+
+        private void PlainTextFeedbackTimer_Tick(object sender, EventArgs e)
+        {
+            _plainTextFeedbackTimer.Stop();
+            if (_toPlainTextButton != null && !_toPlainTextButton.IsDisposed)
+            {
+                _toPlainTextButton.Text = "转纯文本";
+            }
+        }
+
+        // 优先取纯文本格式；只有 HTML 时从 HTML 里抽文字
+        private static bool TryGetClipboardText(out string text)
+        {
+            text = null;
+
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    if (Clipboard.ContainsText(TextDataFormat.UnicodeText))
+                    {
+                        text = Clipboard.GetText(TextDataFormat.UnicodeText);
+                        return true;
+                    }
+
+                    if (Clipboard.ContainsText(TextDataFormat.Text))
+                    {
+                        text = Clipboard.GetText(TextDataFormat.Text);
+                        return true;
+                    }
+
+                    if (Clipboard.ContainsData(DataFormats.Html))
+                    {
+                        string markup = Clipboard.GetData(DataFormats.Html) as string;
+                        text = ExtractTextFromHtml(markup);
+                        return true;
+                    }
+
+                    return false;
+                }
+                catch (Exception)
+                {
+                    if (attempt == 0)
+                    {
+                        System.Threading.Thread.Sleep(80);
+                        continue;
+                    }
+
+                    return false;
+                }
+            }
+
+            return false;
+        }
+
+        private static string ExtractTextFromHtml(string markup)
+        {
+            if (string.IsNullOrEmpty(markup))
+            {
+                return string.Empty;
+            }
+
+            const string StartMarker = "<!--StartFragment-->";
+            const string EndMarker = "<!--EndFragment-->";
+
+            int start = markup.IndexOf(StartMarker, StringComparison.Ordinal);
+            int end = markup.IndexOf(EndMarker, StringComparison.Ordinal);
+            if (start >= 0 && end > start)
+            {
+                markup = markup.Substring(start + StartMarker.Length, end - start - StartMarker.Length);
+            }
+            else
+            {
+                int htmlStart = markup.IndexOf("<html", StringComparison.OrdinalIgnoreCase);
+                if (htmlStart >= 0)
+                {
+                    markup = markup.Substring(htmlStart);
+                }
+            }
+
+            markup = Regex.Replace(
+                markup,
+                "<(script|style)[^>]*>.*?</\\1>",
+                string.Empty,
+                RegexOptions.IgnoreCase | RegexOptions.Singleline);
+            markup = Regex.Replace(markup, "<br\\s*/?>", "\r\n", RegexOptions.IgnoreCase);
+            markup = Regex.Replace(
+                markup,
+                "</(p|div|tr|li|h[1-6]|table)\\s*>",
+                "\r\n",
+                RegexOptions.IgnoreCase);
+            markup = Regex.Replace(markup, "<[^>]+>", string.Empty);
+            markup = System.Net.WebUtility.HtmlDecode(markup);
+
+            markup = markup.Replace("\r\n", "\n").Replace("\r", "\n");
+            markup = Regex.Replace(markup, "[\\t ]+\n", "\n");
+            markup = Regex.Replace(markup, "\n{3,}", "\n\n");
+
+            return markup.Replace("\n", "\r\n").Trim();
+        }
+
         private string BuildRecordsTsv()
         {
             StringBuilder builder = new StringBuilder();
@@ -1717,6 +1918,40 @@ namespace MeTimer
 
             _showOvertimeExternally = _showOvertimeCheck.Checked;
             RefreshTimerUi(true);
+        }
+
+        private bool IsOvertimeState()
+        {
+            if (_phase == TimerPhase.Overtime)
+            {
+                return true;
+            }
+
+            if (_phase != TimerPhase.Running || _paused)
+            {
+                return false;
+            }
+
+            return _sessionMode == TimerMode.CountUp
+                && _sessionPlannedSeconds > 0
+                && _stopwatch.Elapsed.TotalSeconds >= _sessionPlannedSeconds;
+        }
+
+        // 超时自动隐藏：每轮只在刚进入超时时隐藏一次，之后手动显示不会被反复藏起来
+        private void ApplyAutoHideOnOvertime()
+        {
+            if (_overtimeAutoHideDone || !_autoHideOvertimeCheck.Checked || !IsOvertimeState())
+            {
+                return;
+            }
+
+            _overtimeAutoHideDone = true;
+
+            if (_display != null && !_display.IsDisposed && _display.Visible)
+            {
+                _display.Hide();
+                RefreshDisplayUi();
+            }
         }
 
         private void FullscreenAutoCheck_CheckedChanged(object sender, EventArgs e)
@@ -1914,6 +2149,7 @@ namespace MeTimer
 
             ClearInputError();
             _paused = false;
+            _overtimeAutoHideDone = false;
             _sessionMode = selectedMode;
             _sessionPlannedSeconds = plannedSeconds;
             _sessionStartedAt = DateTime.Now;
@@ -1927,7 +2163,11 @@ namespace MeTimer
             UpdateSessionInfo();
             RefreshTimerUi(true);
 
-            if (_display.Visible)
+            if (_autoToggleDisplayCheck.Checked)
+            {
+                ShowTimerWindow(false);
+            }
+            else if (_display.Visible)
             {
                 _display.EnsureTopMost();
             }
@@ -1967,6 +2207,7 @@ namespace MeTimer
             _uiTimer.Stop();
             _paused = true;
 
+            ApplyAutoHideOnOvertime();
             RefreshInteractiveState();
             RefreshTimerUi(true);
         }
@@ -2090,6 +2331,12 @@ namespace MeTimer
             RefreshInteractiveState();
             UpdateSessionInfo();
             RefreshTimerUi(true);
+
+            if (_autoToggleDisplayCheck.Checked && _display.Visible)
+            {
+                _display.Hide();
+                RefreshDisplayUi();
+            }
         }
 
         private void ResetToConfigured()
@@ -2097,6 +2344,7 @@ namespace MeTimer
             _uiTimer.Stop();
             _stopwatch.Reset();
             _paused = false;
+            _overtimeAutoHideDone = false;
             _phase = TimerPhase.Ready;
             _stoppedMainSeconds = 0;
             _stoppedDisplaySeconds = 0;
@@ -2132,6 +2380,7 @@ namespace MeTimer
                 _phase = TimerPhase.Overtime;
             }
 
+            ApplyAutoHideOnOvertime();
             RefreshTimerUi(false);
         }
 
